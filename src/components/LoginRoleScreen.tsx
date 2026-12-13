@@ -4,6 +4,8 @@ import {
   Building2,
   Camera,
   ClipboardCheck,
+  Globe,
+  LocateFixed,
   ShieldCheck,
   Truck,
   Users,
@@ -16,6 +18,10 @@ interface LoginRoleScreenProps {
   onChangeLang: (lang: Language) => void;
   selectedRole: UserRole;
   onSelectRole: (role: UserRole) => void;
+  coordinationArea: string;
+  onOpenAreaSelector: () => void;
+  onQuickGpsDetect: () => void;
+  detectingGps?: boolean;
   onSignInGoogle: () => void;
   onEnterLocalPreview: () => void;
   onExpressReport: () => void;
@@ -35,6 +41,10 @@ export const LoginRoleScreen: React.FC<LoginRoleScreenProps> = ({
   onChangeLang,
   selectedRole,
   onSelectRole,
+  coordinationArea,
+  onOpenAreaSelector,
+  onQuickGpsDetect,
+  detectingGps = false,
   onSignInGoogle,
   onEnterLocalPreview,
   onExpressReport,
@@ -42,6 +52,8 @@ export const LoginRoleScreen: React.FC<LoginRoleScreenProps> = ({
   authError,
 }) => {
   const dict = t(lang);
+  const activeAreaLabel =
+    coordinationArea === 'ALL' ? dict.allIndonesiaLabel : coordinationArea;
 
   const roleIcon = (role: UserRole) => {
     switch (role) {
@@ -65,7 +77,7 @@ export const LoginRoleScreen: React.FC<LoginRoleScreenProps> = ({
             {dict.appTitle}
           </span>
           <div className="hidden md:flex items-center gap-4 text-sm text-slate-500">
-            <span>{dict.regencyScenarioTitle}</span>
+            <span>{dict.coordinationAreaLabel}: {activeAreaLabel}</span>
           </div>
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg shrink-0">
             <button
@@ -107,7 +119,43 @@ export const LoginRoleScreen: React.FC<LoginRoleScreenProps> = ({
             {dict.loginHeroSubtitle}
           </p>
 
-          <div className="pt-2 space-y-3">
+          {/* Indonesia Area & Device GPS Selector */}
+          <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
+                  {dict.coordinationAreaLabel}
+                </p>
+                <p className="text-sm font-bold text-slate-900 truncate mt-0.5">
+                  {activeAreaLabel}
+                </p>
+              </div>
+              <Globe className="w-4 h-4 text-slate-400 shrink-0" />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenAreaSelector}
+                className="min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{dict.chooseAreaBtn}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onQuickGpsDetect}
+                disabled={detectingGps}
+                className="min-h-[44px] px-3 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {detectingGps ? dict.detectingGps : dict.gpsQuickBtn}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-1 space-y-3">
             <button
               type="button"
               onClick={onExpressReport}

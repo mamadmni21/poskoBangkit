@@ -357,7 +357,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (incoming().status == 'submitted' || isGovOrAdmin())
-        && exists(/databases/$(database)/documents/locations/$(incoming().locationId));
+        && existsAfter(/databases/$(database)/documents/locations/$(incoming().locationId));
       allow update: if isVerifiedUser()
         && isValidId(reportId)
         && isValidReport(incoming())
@@ -470,10 +470,10 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (incoming().status == 'committed' || isAdmin())
-        && exists(/databases/$(database)/documents/needs/$(incoming().needId))
-        && get(/databases/$(database)/documents/needs/$(incoming().needId)).data.isVerifiedReport == true
-        && exists(/databases/$(database)/documents/reports/$(incoming().reportId))
-        && exists(/databases/$(database)/documents/organizations/$(incoming().orgId));
+        && existsAfter(/databases/$(database)/documents/needs/$(incoming().needId))
+        && getAfter(/databases/$(database)/documents/needs/$(incoming().needId)).data.isVerifiedReport == true
+        && existsAfter(/databases/$(database)/documents/reports/$(incoming().reportId))
+        && existsAfter(/databases/$(database)/documents/organizations/$(incoming().orgId));
       allow update: if isVerifiedUser()
         && isValidId(commitmentId)
         && isValidCommitment(incoming())

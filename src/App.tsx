@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   ClipboardList,
+  Globe,
   HandHeart,
   LayoutDashboard,
+  LocateFixed,
   LogOut,
   PlusCircle,
   ShieldCheck,
@@ -13,6 +15,7 @@ import {
   buildRecoveryNeedsFromDamage,
   createDemoSeedBundle,
 } from './data/catalog';
+import { detectDeviceAreaAndLocation } from './data/indonesiaRegions';
 import { auth, googleProvider, testConnection } from './firebase/config';
 import { t } from './i18n/translations';
 import {
@@ -28,6 +31,7 @@ import {
   switchReportToRecovery,
   updateActiveDemoRole,
   updateCommitmentDeliveryStatus,
+  updateUserCoordinationArea,
   updateUserRoleAdmin,
   verifyReportByGov,
   type SubmitReportPayload,
@@ -48,6 +52,7 @@ import type {
   UserRole,
 } from './types/posko';
 import { AdminView } from './components/AdminView';
+import { AreaSelectorModal } from './components/AreaSelectorModal';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LocationDetailModal } from './components/LocationDetailModal';
@@ -83,6 +88,15 @@ function PoskoAppInner() {
   const [enteredSandbox, setEnteredSandbox] = useState(false);
   const [activeRole, setActiveRole] = useState<UserRole>('government_coordinator');
   const [activeScreen, setActiveScreen] = useState<AppScreen>('dashboard');
+  const [coordinationArea, setCoordinationArea] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('posko_coordination_area') || 'ALL';
+    }
+    return 'ALL';
+  });
+  const [areaModalOpen, setAreaModalOpen] = useState(false);
+  const [detectingTopGps, setDetectingTopGps] = useState(false);
+  const [gpsToast, setGpsToast] = useState<string | null>(null);
 
   const [locations, setLocations] = useState<PoskoLocation[]>([]);
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -126,6 +140,10 @@ function PoskoAppInner() {
           const effectiveRole = prof.activeDemoRole || prof.role;
           setActiveRole(effectiveRole);
           setActiveScreen(defaultScreenForRole(effectiveRole));
+          if (prof.locationName) {
+            setCoordinationArea(prof.locationName);
+            localStorage.setItem('posko_coordination_area', prof.locationName);
+          }
           setEnteredSandbox(false);
         } catch (err) {
           setAuthError(err instanceof Error ? err.message : String(err));
@@ -213,6 +231,37 @@ function PoskoAppInner() {
     }
   };
 
+  const handleSelectCoordinationArea = async (nextArea: string) => {
+    const clean = nextArea.trim() || 'ALL';
+    setCoordinationArea(clean);
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('posko_coordination_area', clean);
+    }
+    if (firebaseUser) {
+      try {
+        await updateUserCoordinationArea(firebaseUser.uid, clean);
+      } catch {
+        // non-blocking if offline
+      }
+    }
+  };
+
+  const handleQuickGpsArea = async () => {
+    setDetectingTopGps(true);
+    try {
+      const res = await detectDeviceAreaAndLocation();
+      await handleSelectCoordinationArea(res.regency);
+      setGpsToast(`${dict.gpsAreaToast}: ${res.district}, ${res.regency}`);
+      setTimeout(() => setGpsToast(null), 4500);
+    } catch {
+      setGpsToast(dict.gpsUnavailable);
+      setAreaModalOpen(true);
+      setTimeout(() => setGpsToast(null), 4500);
+    } finally {
+      setDetectingTopGps(false);
+    }
+  };
+
   const handleSignOut = async () => {
     if (firebaseUser) {
       await signOut(auth);
@@ -220,15 +269,17 @@ function PoskoAppInner() {
     setEnteredSandbox(false);
   };
 
-  // --- Handlers supporting both live Firestore (c-fewa) & Local Preview ---
+  // --- Handlers supporting live cloud database & Local Preview ---
   const isCloudMode = Boolean(firebaseUser);
   const actorDisplayName =
     userProfile?.displayName ||
     (activeRole === 'community_reporter'
-      ? 'Ibu Sari (Koordinator Posko)'
+      ? 'Koordinator Posko'
       : activeRole === 'relief_actor'
-      ? 'Tim Relawan ATB'
-      : 'Petugas BPBD Kab. Demak');
+      ? 'Tim Relawan'
+      : coordinationArea === 'ALL'
+      ? 'Petugas BPBD'
+      : `Petugas BPBD ${coordinationArea}`);
 
   const handleSubmitReport = async (payload: SubmitReportPayload) => {
     if (isCloudMode) {
@@ -252,6 +303,8 @@ function PoskoAppInner() {
     const locName = payload.existingLocation
       ? payload.existingLocation.name
       : payload.newLocationName;
+    const regencyName = payload.existingLocation?.regency || payload.regency || 'Kabupaten Demak';
+    const districtName = payload.existingLocation?.district || payload.district;
     if (!payload.existingLocation) {
       setLocations((prev) => [
         ...prev,
@@ -259,10 +312,10 @@ function PoskoAppInner() {
           id: locId,
           name: locName,
           type: 'posko',
-          regency: 'Kabupaten Demak',
-          district: payload.district,
-          lat: -6.92,
-          lng: 110.55,
+          regency: regencyName,
+          district: districtName,
+          lat: payload.lat,
+          lng: payload.lng,
           mapX: payload.mapX,
           mapY: payload.mapY,
           isVerified: payload.autoVerify,
@@ -287,8 +340,8 @@ function PoskoAppInner() {
         id: repId,
         locationId: locId,
         locationName: locName,
-        regency: 'Kabupaten Demak',
-        district: payload.district,
+        regency: regencyName,
+        district: districtName,
         mapX: payload.mapX,
         mapY: payload.mapY,
         reporterUid: 'demo_local_uid',
@@ -311,7 +364,7 @@ function PoskoAppInner() {
         reportId: repId,
         locationId: locId,
         locationName: locName,
-        district: payload.district,
+        district: districtName,
         isVerifiedReport: payload.autoVerify,
         isClosed: false,
         phase: payload.phase,
@@ -557,17 +610,32 @@ function PoskoAppInner() {
 
   if (!firebaseUser && !enteredSandbox) {
     return (
-      <LoginRoleScreen
-        lang={lang}
-        onChangeLang={handleChangeLang}
-        selectedRole={activeRole}
-        onSelectRole={setActiveRole}
-        onSignInGoogle={handleSignInGoogle}
-        onEnterLocalPreview={handleEnterLocalPreview}
-        onExpressReport={handleExpressReport}
-        isAuthenticating={isAuthenticating}
-        authError={authError}
-      />
+      <>
+        <LoginRoleScreen
+          lang={lang}
+          onChangeLang={handleChangeLang}
+          selectedRole={activeRole}
+          onSelectRole={setActiveRole}
+          coordinationArea={coordinationArea}
+          onOpenAreaSelector={() => setAreaModalOpen(true)}
+          onQuickGpsDetect={handleQuickGpsArea}
+          detectingGps={detectingTopGps}
+          onSignInGoogle={handleSignInGoogle}
+          onEnterLocalPreview={handleEnterLocalPreview}
+          onExpressReport={handleExpressReport}
+          isAuthenticating={isAuthenticating}
+          authError={authError}
+        />
+        {areaModalOpen && (
+          <AreaSelectorModal
+            lang={lang}
+            isOpen={areaModalOpen}
+            currentArea={coordinationArea}
+            onSelectArea={handleSelectCoordinationArea}
+            onClose={() => setAreaModalOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -651,7 +719,35 @@ function PoskoAppInner() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Coordination Area Selector + Quick Device GPS */}
+            <button
+              type="button"
+              onClick={() => setAreaModalOpen(true)}
+              className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-slate-900 flex items-center gap-1.5 max-w-[230px] cursor-pointer"
+              title={dict.coordinationAreaLabel}
+            >
+              <Globe className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+              <span className="truncate">
+                {coordinationArea === 'ALL'
+                  ? dict.allIndonesiaLabel
+                  : coordinationArea}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleQuickGpsArea}
+              disabled={detectingTopGps}
+              className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-900 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              title={dict.detectGpsBtn}
+            >
+              <LocateFixed className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+              <span className="hidden md:inline">
+                {detectingTopGps ? '...' : dict.gpsQuickBtn}
+              </span>
+            </button>
+
             <div className="flex items-center gap-1.5">
               <label className="text-xs text-slate-500 hidden sm:inline">
                 {dict.roleLabel}:
@@ -715,10 +811,18 @@ function PoskoAppInner() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 lg:py-8">
+        {gpsToast && (
+          <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-900">
+            {gpsToast}
+          </div>
+        )}
+
         {activeScreen === 'dashboard' && (
           <DashboardView
             lang={lang}
             activeRole={activeRole}
+            coordinationArea={coordinationArea}
+            locations={locations}
             reports={reports}
             needs={needs}
             commitments={commitments}
@@ -727,6 +831,8 @@ function PoskoAppInner() {
             onPingGap={handlePingGap}
             onSelectLocationDetail={(r) => setDetailReportId(r.id)}
             onQuickReport={() => setActiveScreen('report')}
+            onResetToAllIndonesia={() => handleSelectCoordinationArea('ALL')}
+            onOpenAreaSelector={() => setAreaModalOpen(true)}
           />
         )}
 
@@ -734,6 +840,7 @@ function PoskoAppInner() {
           <ReportFormView
             lang={lang}
             activeRole={activeRole}
+            coordinationArea={coordinationArea}
             defaultReporterName={actorDisplayName}
             locations={locations}
             reports={reports}
@@ -757,6 +864,8 @@ function PoskoAppInner() {
         {activeScreen === 'open_needs' && (
           <OpenNeedsView
             lang={lang}
+            coordinationArea={coordinationArea}
+            locations={locations}
             reports={reports}
             needs={needs}
             commitments={commitments}
@@ -779,6 +888,7 @@ function PoskoAppInner() {
         {activeScreen === 'admin' && (
           <AdminView
             lang={lang}
+            coordinationArea={coordinationArea}
             isCloudMode={isCloudMode}
             organizations={organizations}
             onResetDemoData={handleResetDemo}
@@ -828,6 +938,17 @@ function PoskoAppInner() {
         isCloudMode={isCloudMode}
         onClose={() => setDetailReportId(null)}
       />
+
+      {/* Area Selector Modal (All Indonesia / 38 Provinces / GPS) */}
+      {areaModalOpen && (
+        <AreaSelectorModal
+          lang={lang}
+          isOpen={areaModalOpen}
+          currentArea={coordinationArea}
+          onSelectArea={handleSelectCoordinationArea}
+          onClose={() => setAreaModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import type {
 
 interface AdminViewProps {
   lang: Language;
+  coordinationArea?: string;
   isCloudMode: boolean;
   organizations: Organization[];
   onResetDemoData: () => Promise<void>;
@@ -26,6 +27,7 @@ interface AdminViewProps {
 
 export const AdminView: React.FC<AdminViewProps> = ({
   lang,
+  coordinationArea = 'ALL',
   isCloudMode,
   organizations,
   onResetDemoData,
@@ -38,7 +40,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [orgName, setOrgName] = useState('');
   const [orgType, setOrgType] = useState<OrgType>('ngo');
   const [orgContact, setOrgContact] = useState('');
-  const [orgArea, setOrgArea] = useState('Kabupaten Demak');
+  const [orgArea, setOrgArea] = useState(
+    coordinationArea !== 'ALL' ? coordinationArea : 'Seluruh Indonesia'
+  );
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);

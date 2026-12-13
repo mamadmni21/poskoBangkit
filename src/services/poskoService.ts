@@ -57,6 +57,13 @@ function clampStr(val: string, maxLen: number): string {
   return (val || '').trim().slice(0, maxLen);
 }
 
+function ensureMinStr(val: string, fallback: string, minLen: number, maxLen: number): string {
+  const cleaned = clampStr(val, maxLen);
+  return cleaned.length >= minLen ? cleaned : clampStr(fallback, maxLen);
+}
+
+let seedInFlightPromise: Promise<void> | null = null;
+
 export async function ensureUserProfile(
   firebaseUser: User,
   preferredLang: Language
@@ -129,6 +136,21 @@ export async function updateActiveDemoRole(
   }
 }
 
+export async function updateUserCoordinationArea(
+  uid: string,
+  locationName: string
+): Promise<void> {
+  const userRef = doc(db, 'users', uid);
+  try {
+    await updateDoc(userRef, {
+      locationName: clampStr(locationName, 140),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
 export async function updateUserRoleAdmin(
   targetUid: string,
   newRole: UserRole,
@@ -151,10 +173,10 @@ export async function updateUserRoleAdmin(
       entityId: targetUid,
       action: 'role_updated',
       actorUid: uid,
-      actorName: clampStr(actorName, 120),
+      actorName: ensureMinStr(actorName, 'Admin', 1, 120),
       actorRole: 'admin',
-      summaryId: `Admin mengubah peran pengguna ${targetUid} menjadi ${newRole}.`,
-      summaryEn: `Admin updated user ${targetUid} role to ${newRole}.`,
+      summaryId: clampStr(`Admin mengubah peran pengguna ${targetUid} menjadi ${newRole}.`, 300),
+      summaryEn: clampStr(`Admin updated user ${targetUid} role to ${newRole}.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -333,6 +355,7 @@ export function subscribePoskoWorkspace(
     orderBy('createdAt', 'desc'),
     limit(40)
   );
+  let fallbackLogUnsub: Unsubscribe | null = null;
   unsubs.push(
     onSnapshot(
       logQ,
@@ -346,7 +369,8 @@ export function subscribePoskoWorkspace(
           where('visibility', '==', 'shared'),
           limit(40)
         );
-        onSnapshot(
+        fallbackLogUnsub?.();
+        fallbackLogUnsub = onSnapshot(
           fallbackQ,
           (snap2) => {
             callbacks.onAuditLogs(snap2.docs.map((d) => d.data() as AuditLogEntry));
@@ -365,70 +389,94 @@ export function subscribePoskoWorkspace(
 
   return () => {
     unsubs.forEach((fn) => fn());
+    fallbackLogUnsub?.();
   };
 }
 
 export async function seedDemoScenario(ownerUid: string): Promise<void> {
-  const bundle = createDemoSeedBundle(ownerUid);
-  try {
-    const batch = writeBatch(db);
-    bundle.locations.forEach((loc) => {
-      batch.set(doc(db, 'locations', loc.id), {
-        ...loc,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    bundle.organizations.forEach((org) => {
-      batch.set(doc(db, 'organizations', org.id), {
-        ...org,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    bundle.reports.forEach((rep) => {
-      const payload: Record<string, unknown> = {
-        ...rep,
-        verifiedAt: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      batch.set(doc(db, 'reports', rep.id), payload);
-    });
-    bundle.needs.forEach((need) => {
-      batch.set(doc(db, 'needs', need.id), {
-        ...need,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    });
-    bundle.commitments.forEach((com) => {
-      const payload: Record<string, unknown> = {
-        ...com,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      if (com.status === 'confirmed') {
-        payload.confirmedAt = serverTimestamp();
-      }
-      batch.set(doc(db, 'commitments', com.id), payload);
-    });
-    bundle.auditLogs.forEach((log) => {
-      batch.set(doc(db, 'auditLogs', log.id), {
-        ...log,
-        createdAt: serverTimestamp(),
-      });
-    });
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'demoSeedBatch');
+  if (seedInFlightPromise) {
+    return seedInFlightPromise;
   }
+
+  const runSeed = async () => {
+    const bundle = createDemoSeedBundle(ownerUid);
+    try {
+      // Batch 1: Parent locations & organizations
+      const batch1 = writeBatch(db);
+      bundle.locations.forEach((loc) => {
+        batch1.set(doc(db, 'locations', loc.id), {
+          ...loc,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      bundle.organizations.forEach((org) => {
+        batch1.set(doc(db, 'organizations', org.id), {
+          ...org,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch1.commit();
+
+      // Batch 2: Reports & calculated needs
+      const batch2 = writeBatch(db);
+      bundle.reports.forEach((rep) => {
+        const payload: Record<string, unknown> = {
+          ...rep,
+          verifiedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        batch2.set(doc(db, 'reports', rep.id), payload);
+      });
+      bundle.needs.forEach((need) => {
+        batch2.set(doc(db, 'needs', need.id), {
+          ...need,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch2.commit();
+
+      // Batch 3: Commitments & audit logs
+      const batch3 = writeBatch(db);
+      bundle.commitments.forEach((com) => {
+        const payload: Record<string, unknown> = {
+          ...com,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (com.status === 'confirmed') {
+          payload.confirmedAt = serverTimestamp();
+        }
+        batch3.set(doc(db, 'commitments', com.id), payload);
+      });
+      bundle.auditLogs.forEach((log) => {
+        batch3.set(doc(db, 'auditLogs', log.id), {
+          ...log,
+          createdAt: serverTimestamp(),
+        });
+      });
+      await batch3.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'demoSeedBatch');
+    }
+  };
+
+  seedInFlightPromise = runSeed().finally(() => {
+    seedInFlightPromise = null;
+  });
+  return seedInFlightPromise;
 }
 
 export interface SubmitReportPayload {
   existingLocation?: PoskoLocation;
   newLocationName: string;
+  regency: string;
   district: string;
+  lat: number;
+  lng: number;
   mapX: number;
   mapY: number;
   phase: DisasterPhase;
@@ -475,10 +523,27 @@ export async function submitPoskoReport(
   const locationId = payload.existingLocation
     ? payload.existingLocation.id
     : makeSafeId('loc');
-  const locationName = clampStr(
+  const locationName = ensureMinStr(
     payload.existingLocation ? payload.existingLocation.name : payload.newLocationName,
+    'Posko Warga',
+    2,
     140
   );
+  const safeRegency = ensureMinStr(
+    payload.existingLocation ? payload.existingLocation.regency : payload.regency,
+    'Indonesia',
+    2,
+    120
+  );
+  const safeDistrict = ensureMinStr(
+    payload.existingLocation ? payload.existingLocation.district : payload.district,
+    'Kecamatan',
+    2,
+    120
+  );
+  const safeLat = Math.max(-90, Math.min(90, Number(payload.lat) || -6.92));
+  const safeLng = Math.max(-180, Math.min(180, Number(payload.lng) || 110.55));
+  const safeReporterName = ensureMinStr(payload.reporterName, 'Warga Posko', 2, 120);
   const status: ReportStatus = payload.autoVerify ? 'verified' : 'submitted';
   const hasPhoto = Boolean(payload.photoDataUrl);
 
@@ -490,12 +555,12 @@ export async function submitPoskoReport(
         id: locationId,
         name: locationName,
         type: 'posko',
-        regency: 'Kabupaten Demak',
-        district: clampStr(payload.district, 120),
-        lat: -6.92,
-        lng: 110.55,
-        mapX: Math.round(payload.mapX),
-        mapY: Math.round(payload.mapY),
+        regency: safeRegency,
+        district: safeDistrict,
+        lat: safeLat,
+        lng: safeLng,
+        mapX: Math.max(0, Math.min(1000, Math.round(payload.mapX))),
+        mapY: Math.max(0, Math.min(1000, Math.round(payload.mapY))),
         isVerified: payload.autoVerify,
         createdByUid: uid,
         createdAt: serverTimestamp(),
@@ -507,12 +572,12 @@ export async function submitPoskoReport(
       id: reportId,
       locationId,
       locationName,
-      regency: 'Kabupaten Demak',
-      district: clampStr(payload.district, 120),
-      mapX: Math.round(payload.mapX),
-      mapY: Math.round(payload.mapY),
+      regency: safeRegency,
+      district: safeDistrict,
+      mapX: Math.max(0, Math.min(1000, Math.round(payload.mapX))),
+      mapY: Math.max(0, Math.min(1000, Math.round(payload.mapY))),
       reporterUid: uid,
-      reporterName: clampStr(payload.reporterName, 120),
+      reporterName: safeReporterName,
       status,
       phase: payload.phase,
       disasterType: payload.disasterType || 'flood',
@@ -540,7 +605,7 @@ export async function submitPoskoReport(
         id: 'proof',
         reportId,
         uploaderUid: uid,
-        photoDataUrl: payload.photoDataUrl.slice(0, 195000),
+        photoDataUrl: payload.photoDataUrl,
         caption: clampStr(payload.photoCaption || '', 240),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -555,17 +620,17 @@ export async function submitPoskoReport(
         reportId,
         locationId,
         locationName,
-        district: clampStr(payload.district, 120),
+        district: safeDistrict,
         isVerifiedReport: payload.autoVerify,
         isClosed: false,
         phase: payload.phase,
         category: item.category,
-        itemKey: clampStr(item.itemKey, 80),
-        itemNameId: clampStr(item.itemNameId, 140),
-        itemNameEn: clampStr(item.itemNameEn, 140),
-        unitId: clampStr(item.unitId, 40),
-        unitEn: clampStr(item.unitEn, 40),
-        quantityRequested: Math.max(1, Math.round(item.quantityRequested)),
+        itemKey: ensureMinStr(item.itemKey, 'custom_item', 1, 80),
+        itemNameId: ensureMinStr(item.itemNameId, 'Kebutuhan Darurat', 1, 140),
+        itemNameEn: ensureMinStr(item.itemNameEn, 'Emergency Supply', 1, 140),
+        unitId: ensureMinStr(item.unitId, 'unit', 1, 40),
+        unitEn: ensureMinStr(item.unitEn, 'units', 1, 40),
+        quantityRequested: Math.min(1000000, Math.max(1, Math.round(item.quantityRequested))),
         quantityCommitted: 0,
         quantityDelivered: 0,
         urgency: item.urgency,
@@ -583,10 +648,10 @@ export async function submitPoskoReport(
       entityId: reportId,
       action: payload.autoVerify ? 'report_verified' : 'report_submitted',
       actorUid: uid,
-      actorName: clampStr(payload.reporterName, 120),
+      actorName: safeReporterName,
       actorRole: payload.autoVerify ? 'government_coordinator' : 'community_reporter',
-      summaryId: `Laporan baru masuk dari ${locationName} (${payload.totalEvacuees} pengungsi, ${payload.needsInput.length} jenis kebutuhan).`,
-      summaryEn: `New report submitted from ${locationName} (${payload.totalEvacuees} evacuees, ${payload.needsInput.length} need items).`,
+      summaryId: clampStr(`Laporan baru masuk dari ${locationName} (${payload.totalEvacuees} pengungsi, ${payload.needsInput.length} jenis kebutuhan).`, 300),
+      summaryEn: clampStr(`New report submitted from ${locationName} (${payload.totalEvacuees} evacuees, ${payload.needsInput.length} need items).`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -632,10 +697,10 @@ export async function verifyReportByGov(
       entityId: report.id,
       action: 'report_verified',
       actorUid: uid,
-      actorName: clampStr(verifierName, 120),
+      actorName: ensureMinStr(verifierName, 'Petugas BPBD', 1, 120),
       actorRole: 'government_coordinator',
-      summaryId: `BPBD memverifikasi ${report.locationName}; kebutuhan kini terbuka untuk diklaim.`,
-      summaryEn: `BPBD verified ${report.locationName}; needs are now open for relief claims.`,
+      summaryId: clampStr(`BPBD memverifikasi ${report.locationName}; kebutuhan kini terbuka untuk diklaim.`, 300),
+      summaryEn: clampStr(`BPBD verified ${report.locationName}; needs are now open for relief claims.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -656,8 +721,8 @@ export async function commitToNeed(
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   const comId = makeSafeId('com');
-  const qty = Math.max(1, Math.round(quantityCommitted));
-  const nextCommitted = need.quantityCommitted + qty;
+  const qty = Math.min(1000000, Math.max(1, Math.round(quantityCommitted)));
+  const nextCommitted = Math.min(1000000, need.quantityCommitted + qty);
 
   try {
     const batch = writeBatch(db);
@@ -675,9 +740,9 @@ export async function commitToNeed(
       orgName: org.name,
       orgType: org.type,
       actorUid: uid,
-      actorName: clampStr(actorName, 120),
+      actorName: ensureMinStr(actorName, 'Tim Relawan', 2, 120),
       quantityCommitted: qty,
-      expectedDate: clampStr(expectedDate, 40),
+      expectedDate: ensureMinStr(expectedDate, '2026-12-15', 4, 40),
       status: 'committed',
       deliveryPhotoNote: '',
       visibility: 'shared',
@@ -701,10 +766,10 @@ export async function commitToNeed(
       entityId: comId,
       action: 'commitment_created',
       actorUid: uid,
-      actorName: clampStr(org.name, 120),
+      actorName: ensureMinStr(org.name, 'Relawan', 1, 120),
       actorRole: 'relief_actor',
-      summaryId: `${org.name} berkomitmen mengirim ${qty} ${need.unitId} ${need.itemNameId} ke ${need.locationName}.`,
-      summaryEn: `${org.name} committed ${qty} ${need.unitEn} of ${need.itemNameEn} to ${need.locationName}.`,
+      summaryId: clampStr(`${org.name} berkomitmen mengirim ${qty} ${need.unitId} ${need.itemNameId} ke ${need.locationName}.`, 300),
+      summaryEn: clampStr(`${org.name} committed ${qty} ${need.unitEn} of ${need.itemNameEn} to ${need.locationName}.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -736,10 +801,10 @@ export async function updateCommitmentDeliveryStatus(
       entityId: commitment.id,
       action: `commitment_${nextStatus}`,
       actorUid: uid,
-      actorName: clampStr(actorName, 120),
+      actorName: ensureMinStr(actorName, 'Tim Relawan', 1, 120),
       actorRole: 'relief_actor',
-      summaryId: `${commitment.orgName} memperbarui status ${commitment.itemNameId} (${commitment.locationName}) menjadi ${nextStatus}.`,
-      summaryEn: `${commitment.orgName} updated ${commitment.itemNameEn} (${commitment.locationName}) status to ${nextStatus}.`,
+      summaryId: clampStr(`${commitment.orgName} memperbarui status ${commitment.itemNameId} (${commitment.locationName}) menjadi ${nextStatus}.`, 300),
+      summaryEn: clampStr(`${commitment.orgName} updated ${commitment.itemNameEn} (${commitment.locationName}) status to ${nextStatus}.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -793,16 +858,17 @@ export async function confirmReceiptByReporter(
     }
 
     const logId = makeSafeId('log');
+    const safeConfirmer = ensureMinStr(confirmerName, 'Koordinator Posko', 1, 120);
     batch.set(doc(db, 'auditLogs', logId), {
       id: logId,
       entityType: 'commitment',
       entityId: commitment.id,
       action: 'receipt_confirmed',
       actorUid: uid,
-      actorName: clampStr(confirmerName, 120),
+      actorName: safeConfirmer,
       actorRole: 'community_reporter',
-      summaryId: `${confirmerName} mengonfirmasi terima ${commitment.quantityCommitted} ${commitment.unitId} ${commitment.itemNameId} di ${commitment.locationName}.`,
-      summaryEn: `${confirmerName} confirmed receipt of ${commitment.quantityCommitted} ${commitment.unitEn} of ${commitment.itemNameEn} at ${commitment.locationName}.`,
+      summaryId: clampStr(`${safeConfirmer} mengonfirmasi terima ${commitment.quantityCommitted} ${commitment.unitId} ${commitment.itemNameId} di ${commitment.locationName}.`, 300),
+      summaryEn: clampStr(`${safeConfirmer} confirmed receipt of ${commitment.quantityCommitted} ${commitment.unitEn} of ${commitment.itemNameEn} at ${commitment.locationName}.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -858,10 +924,10 @@ export async function switchReportToRecovery(
       entityId: report.id,
       action: 'phase_recovery',
       actorUid: uid,
-      actorName: clampStr(actorName, 120),
+      actorName: ensureMinStr(actorName, 'Koordinator Posko', 1, 120),
       actorRole: 'community_reporter',
-      summaryId: `${report.locationName} dialihkan ke Fase Pemulihan (${damage.housesDamaged} rumah, ${damage.livelihoodsLost} KK mata pencaharian).`,
-      summaryEn: `${report.locationName} switched to Recovery Phase (${damage.housesDamaged} houses, ${damage.livelihoodsLost} livelihoods affected).`,
+      summaryId: clampStr(`${report.locationName} dialihkan ke Fase Pemulihan (${damage.housesDamaged} rumah, ${damage.livelihoodsLost} KK mata pencaharian).`, 300),
+      summaryEn: clampStr(`${report.locationName} switched to Recovery Phase (${damage.housesDamaged} houses, ${damage.livelihoodsLost} livelihoods affected).`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -886,10 +952,10 @@ export async function pingActorsForGap(
       entityId: need.id,
       action: 'gap_alert_ping',
       actorUid: uid,
-      actorName: clampStr(coordinatorName, 120),
+      actorName: ensureMinStr(coordinatorName, 'Petugas BPBD', 1, 120),
       actorRole: 'government_coordinator',
-      summaryId: `BPBD mengirim peringatan kesenjangan 0% untuk ${need.itemNameId} di ${need.locationName}.`,
-      summaryEn: `BPBD sent priority gap alert for ${need.itemNameEn} at ${need.locationName}.`,
+      summaryId: clampStr(`BPBD mengirim peringatan kesenjangan 0% untuk ${need.itemNameId} di ${need.locationName}.`, 300),
+      summaryEn: clampStr(`BPBD sent priority gap alert for ${need.itemNameEn} at ${need.locationName}.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });
@@ -909,14 +975,17 @@ export async function createOrganizationRecord(
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   const orgId = makeSafeId('org');
+  const safeName = ensureMinStr(name, 'Organisasi Relawan', 2, 160);
+  const safeContact = ensureMinStr(contact, '0812-0000-0000', 3, 140);
+  const safeArea = ensureMinStr(areaOfOperation, 'Kabupaten Demak', 2, 160);
   try {
     const batch = writeBatch(db);
     batch.set(doc(db, 'organizations', orgId), {
       id: orgId,
-      name: clampStr(name, 160),
+      name: safeName,
       type,
-      contact: clampStr(contact, 140),
-      areaOfOperation: clampStr(areaOfOperation, 160),
+      contact: safeContact,
+      areaOfOperation: safeArea,
       isVerified: autoVerify,
       isActive: true,
       createdByUid: uid,
@@ -930,10 +999,10 @@ export async function createOrganizationRecord(
       entityId: orgId,
       action: 'org_registered',
       actorUid: uid,
-      actorName: clampStr(actorName, 120),
+      actorName: ensureMinStr(actorName, 'Admin', 1, 120),
       actorRole: 'admin',
-      summaryId: `Organisasi ${name} didaftarkan ke jaringan Posko Bangkit.`,
-      summaryEn: `Organization ${name} registered in Posko Bangkit network.`,
+      summaryId: clampStr(`Organisasi ${safeName} didaftarkan ke jaringan Posko Bangkit.`, 300),
+      summaryEn: clampStr(`Organization ${safeName} registered in Posko Bangkit network.`, 300),
       visibility: 'shared',
       createdAt: serverTimestamp(),
     });

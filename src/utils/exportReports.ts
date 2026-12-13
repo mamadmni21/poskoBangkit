@@ -13,12 +13,14 @@ export function exportToExcel(
   lang: Language,
   reports: DisasterReport[],
   needs: NeedItem[],
-  commitments: AidCommitment[]
+  commitments: AidCommitment[],
+  areaLabel?: string
 ): void {
   const dict = t(lang);
 
   const reportRows = reports.map((r) => ({
     [dict.poskoNameLabel]: r.locationName,
+    [dict.filterRegency]: r.regency,
     [dict.districtLabel]: r.district,
     [dict.filterPhase]: dict.phases[r.phase],
     Status: dict.reportStatuses[r.status],
@@ -71,19 +73,29 @@ export function exportToExcel(
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(commitmentRows), 'Komitmen');
 
   const dateStamp = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `posko-bangkit-demak-${dateStamp}.xlsx`);
+  const areaSlug =
+    (areaLabel || 'indonesia')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'indonesia';
+  XLSX.writeFile(wb, `posko-bangkit-${areaSlug}-${dateStamp}.xlsx`);
 }
 
 export function exportToPdf(
   lang: Language,
   reports: DisasterReport[],
-  needs: NeedItem[]
+  needs: NeedItem[],
+  areaLabel?: string
 ): void {
   const dict = t(lang);
   const doc = new jsPDF({ orientation: 'landscape' });
 
   doc.setFontSize(16);
-  doc.text('Posko Bangkit — ' + dict.dashboardTitle, 14, 16);
+  doc.text(
+    `Posko Bangkit — ${dict.dashboardTitle}${areaLabel ? ` (${areaLabel})` : ''}`,
+    14,
+    16
+  );
   doc.setFontSize(10);
   doc.setTextColor(100);
   doc.text(
@@ -97,6 +109,7 @@ export function exportToPdf(
     head: [
       [
         dict.poskoNameLabel,
+        dict.filterRegency,
         dict.districtLabel,
         dict.filterPhase,
         'Status',
@@ -108,6 +121,7 @@ export function exportToPdf(
     ],
     body: reports.map((r) => [
       r.locationName,
+      r.regency,
       r.district,
       dict.phases[r.phase],
       dict.reportStatuses[r.status],
@@ -157,5 +171,10 @@ export function exportToPdf(
   });
 
   const dateStamp = new Date().toISOString().slice(0, 10);
-  doc.save(`posko-bangkit-report-${dateStamp}.pdf`);
+  const areaSlug =
+    (areaLabel || 'indonesia')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'indonesia';
+  doc.save(`posko-bangkit-${areaSlug}-${dateStamp}.pdf`);
 }

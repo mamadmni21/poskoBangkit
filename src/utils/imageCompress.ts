@@ -31,10 +31,22 @@ export async function compressImageToDataUrl(
         }
         ctx.drawImage(img, 0, 0, w, h);
 
+        let currentW = w;
+        let currentH = h;
         let q = quality;
         let dataUrl = canvas.toDataURL('image/jpeg', q);
-        while (dataUrl.length > 180000 && q > 0.3) {
-          q -= 0.1;
+
+        while (dataUrl.length > 180000 && (q > 0.35 || currentW > 320)) {
+          if (q > 0.35) {
+            q -= 0.1;
+          } else {
+            currentW = Math.round(currentW * 0.75);
+            currentH = Math.round(currentH * 0.75);
+            canvas.width = currentW;
+            canvas.height = currentH;
+            ctx.drawImage(img, 0, 0, currentW, currentH);
+            q = 0.55;
+          }
           dataUrl = canvas.toDataURL('image/jpeg', q);
         }
         resolve({

@@ -6,9 +6,9 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Globe,
   ShieldCheck,
 } from 'lucide-react';
-import { DEMO_DISTRICTS } from '../data/catalog';
 import { t } from '../i18n/translations';
 import type {
   AidCommitment,
@@ -18,6 +18,7 @@ import type {
   NeedCategory,
   NeedItem,
   Organization,
+  PoskoLocation,
   UserRole,
   VulnerableGroup,
 } from '../types/posko';
@@ -27,6 +28,8 @@ import { DemakMap, getLocationFulfillmentPct } from './DemakMap';
 interface DashboardViewProps {
   lang: Language;
   activeRole: UserRole;
+  coordinationArea: string;
+  locations: PoskoLocation[];
   reports: DisasterReport[];
   needs: NeedItem[];
   commitments: AidCommitment[];
@@ -35,11 +38,15 @@ interface DashboardViewProps {
   onPingGap: (need: NeedItem) => void;
   onSelectLocationDetail: (report: DisasterReport) => void;
   onQuickReport: () => void;
+  onResetToAllIndonesia: () => void;
+  onOpenAreaSelector: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   lang,
   activeRole,
+  coordinationArea,
+  locations,
   reports,
   needs,
   commitments,
@@ -48,6 +55,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onPingGap,
   onSelectLocationDetail,
   onQuickReport,
+  onResetToAllIndonesia,
+  onOpenAreaSelector,
 }) => {
   const dict = t(lang);
 
@@ -59,8 +68,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedLocId, setSelectedLocId] = useState<string | null>(null);
   const [pingNotice, setPingNotice] = useState<string | null>(null);
 
+  const activeAreaLabel =
+    coordinationArea === 'ALL' ? dict.allIndonesiaLabel : coordinationArea;
+
+  const areaScopedReports = useMemo(() => {
+    if (coordinationArea === 'ALL') return reports;
+    const norm = coordinationArea.trim().toLowerCase();
+    return reports.filter((r) => r.regency.trim().toLowerCase() === norm);
+  }, [reports, coordinationArea]);
+
+  const availableDistricts = useMemo(() => {
+    const set = new Set<string>();
+    areaScopedReports.forEach((r) => {
+      if (r.district) set.add(r.district);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [areaScopedReports]);
+
   const filteredReports = useMemo(() => {
-    return reports.filter((r) => {
+    return areaScopedReports.filter((r) => {
       if (districtFilter !== 'all' && r.district !== districtFilter) return false;
       if (phaseFilter !== 'all' && r.phase !== phaseFilter) return false;
       if (orgFilter !== 'all') {
@@ -71,7 +97,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
       return true;
     });
-  }, [reports, districtFilter, phaseFilter, orgFilter, commitments]);
+  }, [areaScopedReports, districtFilter, phaseFilter, orgFilter, commitments]);
 
   const filteredNeeds = useMemo(() => {
     const allowedReportIds = new Set(filteredReports.map((r) => r.id));
@@ -130,14 +156,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            {dict.dashboardTitle}
+            {dict.dashboardTitle} — {activeAreaLabel}
           </h1>
           <p className="text-sm text-slate-600 mt-1">{dict.dashboardSubtitle}</p>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => exportToExcel(lang, filteredReports, filteredNeeds, commitments)}
+            onClick={onOpenAreaSelector}
+            className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-900 text-xs font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Globe className="w-4 h-4 text-slate-700" />
+            <span>{dict.chooseAreaBtn}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              exportToExcel(lang, filteredReports, filteredNeeds, commitments, activeAreaLabel)
+            }
             className="min-h-[44px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-900 text-xs font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
@@ -145,7 +181,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => exportToPdf(lang, filteredReports, filteredNeeds)}
+            onClick={() => exportToPdf(lang, filteredReports, filteredNeeds, activeAreaLabel)}
             className="min-h-[44px] px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-4 h-4" />
@@ -181,7 +217,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-3xl font-bold text-slate-900 tabular-nums mt-2">
             {totalAffected.toLocaleString(lang === 'id' ? 'id-ID' : 'en-US')}
           </p>
-          <p className="text-xs text-slate-500 mt-1">Kabupaten Demak</p>
+          <p className="text-xs text-slate-500 mt-1 truncate">{activeAreaLabel}</p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -240,7 +276,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="w-full min-h-[40px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900"
           >
             <option value="all">{dict.filterAll}</option>
-            {DEMO_DISTRICTS.map((d) => (
+            {availableDistricts.map((d) => (
               <option key={d} value={d}>
                 {d}
               </option>
@@ -325,6 +361,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             lang={lang}
             reports={filteredReports}
             needs={needs}
+            locations={locations}
+            activeArea={coordinationArea}
             selectedLocationId={selectedLocId}
             onSelectLocation={(locId) => {
               setSelectedLocId(locId);
@@ -336,8 +374,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <div className="lg:col-span-5 space-y-3">
           {filteredReports.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
-              {dict.emptyState}
+            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+              <p className="text-sm text-slate-600">
+                {coordinationArea !== 'ALL' ? dict.noReportsInAreaHint : dict.emptyState}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {coordinationArea !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={onResetToAllIndonesia}
+                    className="min-h-[40px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-lg cursor-pointer"
+                  >
+                    {dict.showAllIndonesiaBtn}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onQuickReport}
+                  className="min-h-[40px] px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
+                >
+                  {dict.reportFirstInAreaBtn}
+                </button>
+              </div>
             </div>
           ) : (
             filteredReports.map((rep) => {
@@ -361,7 +419,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs text-slate-500">
-                        {rep.district} · {dict.phases[rep.phase]} ·{' '}
+                        {rep.district}, {rep.regency} · {dict.phases[rep.phase]} ·{' '}
                         {dict.reportStatuses[rep.status]}
                       </p>
                       <h3 className="text-base font-semibold text-slate-900 mt-0.5">

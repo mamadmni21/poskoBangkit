@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, HandHeart, Map as MapIcon, Truck, X } from 'lucide-react';
 import { t } from '../i18n/translations';
 import type {
@@ -7,11 +7,14 @@ import type {
   Language,
   NeedItem,
   Organization,
+  PoskoLocation,
 } from '../types/posko';
 import { DemakMap } from './DemakMap';
 
 interface OpenNeedsViewProps {
   lang: Language;
+  coordinationArea: string;
+  locations: PoskoLocation[];
   reports: DisasterReport[];
   needs: NeedItem[];
   commitments: AidCommitment[];
@@ -32,6 +35,8 @@ interface OpenNeedsViewProps {
 
 export const OpenNeedsView: React.FC<OpenNeedsViewProps> = ({
   lang,
+  coordinationArea,
+  locations,
   reports,
   needs,
   commitments,
@@ -43,6 +48,10 @@ export const OpenNeedsView: React.FC<OpenNeedsViewProps> = ({
   const dict = t(lang);
 
   const [activeTab, setActiveTab] = useState<'unclaimed' | 'all' | 'mine'>('unclaimed');
+  const [scopeToArea, setScopeToArea] = useState<boolean>(coordinationArea !== 'ALL');
+  useEffect(() => {
+    setScopeToArea(coordinationArea !== 'ALL');
+  }, [coordinationArea]);
   const [showMap, setShowMap] = useState(true);
   const [claimNeedTarget, setClaimNeedTarget] = useState<NeedItem | null>(null);
   const [selectedOrgId, setSelectedOrgId] = useState<string>(
@@ -52,12 +61,24 @@ export const OpenNeedsView: React.FC<OpenNeedsViewProps> = ({
   const [expectedDate, setExpectedDate] = useState<string>('2026-12-10 10:00');
   const [busy, setBusy] = useState(false);
 
+  const scopedReportIds = useMemo(() => {
+    if (!scopeToArea || coordinationArea === 'ALL') return null;
+    const norm = coordinationArea.trim().toLowerCase();
+    return new Set(
+      reports
+        .filter((r) => r.regency.trim().toLowerCase() === norm)
+        .map((r) => r.id)
+    );
+  }, [reports, scopeToArea, coordinationArea]);
+
   const openNeeds = useMemo(() => {
     const urgencyRank = { critical: 0, high: 1, medium: 2 };
     return needs
       .filter(
         (n) =>
-          n.isVerifiedReport && n.quantityCommitted < n.quantityRequested
+          n.isVerifiedReport &&
+          n.quantityCommitted < n.quantityRequested &&
+          (!scopedReportIds || scopedReportIds.has(n.reportId))
       )
       .sort((a, b) => {
         if (urgencyRank[a.urgency] !== urgencyRank[b.urgency]) {
@@ -67,7 +88,7 @@ export const OpenNeedsView: React.FC<OpenNeedsViewProps> = ({
         const pctB = b.quantityCommitted / Math.max(1, b.quantityRequested);
         return pctA - pctB;
       });
-  }, [needs]);
+  }, [needs, scopedReportIds]);
 
   const unclaimedNeeds = useMemo(
     () => openNeeds.filter((n) => n.quantityCommitted === 0),
@@ -119,48 +140,79 @@ export const OpenNeedsView: React.FC<OpenNeedsViewProps> = ({
         </button>
       </div>
 
-      {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
-        <button
-          type="button"
-          onClick={() => setActiveTab('unclaimed')}
-          className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
-            activeTab === 'unclaimed'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          {dict.tabUnclaimed} ({unclaimedNeeds.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('all')}
-          className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
-            activeTab === 'all'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          {dict.tabAllNeeds} ({openNeeds.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('mine')}
-          className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
-            activeTab === 'mine'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          {dict.tabMyCommitments} ({commitments.length})
-        </button>
+      {/* Segmented Tabs + Area Scope Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+          <button
+            type="button"
+            onClick={() => setActiveTab('unclaimed')}
+            className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
+              activeTab === 'unclaimed'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {dict.tabUnclaimed} ({unclaimedNeeds.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('all')}
+            className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
+              activeTab === 'all'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {dict.tabAllNeeds} ({openNeeds.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('mine')}
+            className={`min-h-[40px] px-4 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
+              activeTab === 'mine'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {dict.tabMyCommitments} ({commitments.length})
+          </button>
+        </div>
+
+        {coordinationArea !== 'ALL' && (
+          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setScopeToArea(true)}
+              className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                scopeToArea ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {coordinationArea}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScopeToArea(false)}
+              className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                !scopeToArea ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              {dict.allIndonesiaLabel}
+            </button>
+          </div>
+        )}
       </div>
 
       {showMap && activeTab !== 'mine' && (
         <DemakMap
           lang={lang}
-          reports={reports.filter((r) => r.status !== 'submitted')}
+          reports={reports.filter(
+            (r) =>
+              r.status !== 'submitted' &&
+              (!scopedReportIds || scopedReportIds.has(r.id))
+          )}
           needs={needs}
+          locations={locations}
+          activeArea={scopeToArea ? coordinationArea : 'ALL'}
           onSelectLocation={(locId) => {
             const rep = reports.find((r) => r.locationId === locId);
             if (rep) onSelectLocationDetail(rep);

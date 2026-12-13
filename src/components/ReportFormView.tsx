@@ -11,9 +11,16 @@ import {
 } from 'lucide-react';
 import {
   buildRecoveryNeedsFromDamage,
-  DEMO_DISTRICTS,
   EMERGENCY_NEED_TEMPLATES,
 } from '../data/catalog';
+import {
+  detectDeviceAreaAndLocation,
+  findCoordsForRegency,
+  findNearestRegion,
+  findProvinceForRegency,
+  INDONESIA_PROVINCES,
+  projectLatLngToMapXY,
+} from '../data/indonesiaRegions';
 import { t } from '../i18n/translations';
 import type {
   DisasterPhase,
@@ -35,6 +42,7 @@ import { DemakMap } from './DemakMap';
 interface ReportFormViewProps {
   lang: Language;
   activeRole: UserRole;
+  coordinationArea: string;
   defaultReporterName: string;
   locations: PoskoLocation[];
   reports: DisasterReport[];
@@ -67,6 +75,7 @@ const DISASTER_TYPES: DisasterType[] = [
 export const ReportFormView: React.FC<ReportFormViewProps> = ({
   lang,
   activeRole,
+  coordinationArea,
   defaultReporterName,
   locations,
   reports,
@@ -75,12 +84,41 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
 }) => {
   const dict = t(lang);
 
+  const initialRegency =
+    coordinationArea && coordinationArea !== 'ALL'
+      ? coordinationArea
+      : 'Kabupaten Demak';
+  const initialProvince =
+    findProvinceForRegency(initialRegency) || 'Jawa Tengah';
+  const initialCoords = findCoordsForRegency(initialRegency) || {
+    lat: -6.9125,
+    lng: 110.56,
+  };
+  const initialInPreset = INDONESIA_PROVINCES.some((p) =>
+    p.regencies.some((r) => r.name.toLowerCase() === initialRegency.toLowerCase())
+  );
+  const initialProvinceObj =
+    INDONESIA_PROVINCES.find((p) => p.province === initialProvince) ||
+    INDONESIA_PROVINCES[13];
+  const initialRegObj = initialProvinceObj.regencies.find(
+    (r) => r.name.toLowerCase() === initialRegency.toLowerCase()
+  );
+
   const [selectedExistingLocId, setSelectedExistingLocId] = useState<string>('new');
   const [newLocationName, setNewLocationName] = useState(
     lang === 'id' ? 'Posko Warga Terdekat' : 'Nearby Citizen Post'
   );
-  const [district, setDistrict] = useState('Sayung');
-  const [pinCoords, setPinCoords] = useState({ x: 315, y: 270 });
+  const [province, setProvince] = useState<string>(initialProvince);
+  const [regency, setRegency] = useState<string>(initialRegency);
+  const [customRegencyMode, setCustomRegencyMode] = useState<boolean>(!initialInPreset);
+  const [district, setDistrict] = useState<string>(
+    initialRegObj?.sampleDistricts?.[0] ||
+      initialRegency.replace(/^(Kota|Kabupaten)\s+/i, '')
+  );
+  const [latLng, setLatLng] = useState<{ lat: number; lng: number }>(initialCoords);
+  const [pinCoords, setPinCoords] = useState<{ x: number; y: number }>(() =>
+    projectLatLngToMapXY(initialCoords.lat, initialCoords.lng)
+  );
   const [phase, setPhase] = useState<DisasterPhase>('emergency');
   const [disasterType, setDisasterType] = useState<DisasterType>('flood');
   const [reporterName, setReporterName] = useState(
@@ -232,36 +270,82 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
     }
   };
 
-  const handleDetectGps = () => {
-    if (!navigator.geolocation) {
-      setGpsStatus(dict.gpsUnavailable);
+  const currentProvinceObj =
+    INDONESIA_PROVINCES.find((p) => p.province === province) ||
+    INDONESIA_PROVINCES[0];
+  const currentRegencyObj = currentProvinceObj.regencies.find(
+    (r) => r.name.toLowerCase() === regency.toLowerCase()
+  );
+
+  const handleProvinceSelect = (nextProv: string) => {
+    setProvince(nextProv);
+    const pObj = INDONESIA_PROVINCES.find((p) => p.province === nextProv);
+    if (pObj && pObj.regencies[0]) {
+      const firstReg = pObj.regencies[0];
+      setCustomRegencyMode(false);
+      setRegency(firstReg.name);
+      setDistrict(
+        firstReg.sampleDistricts?.[0] ||
+          firstReg.name.replace(/^(Kota|Kabupaten)\s+/i, '')
+      );
+      setLatLng({ lat: firstReg.lat, lng: firstReg.lng });
+      setPinCoords(projectLatLngToMapXY(firstReg.lat, firstReg.lng));
+    }
+  };
+
+  const handleRegencySelect = (nextVal: string) => {
+    if (nextVal === '__custom__') {
+      setCustomRegencyMode(true);
+      setRegency('');
       return;
     }
+    setCustomRegencyMode(false);
+    setRegency(nextVal);
+    const found = currentProvinceObj.regencies.find((r) => r.name === nextVal);
+    if (found) {
+      setDistrict(
+        found.sampleDistricts?.[0] ||
+          found.name.replace(/^(Kota|Kabupaten)\s+/i, '')
+      );
+      setLatLng({ lat: found.lat, lng: found.lng });
+      setPinCoords(projectLatLngToMapXY(found.lat, found.lng));
+    }
+  };
+
+  const handleDetectGps = async () => {
     setDetectingGps(true);
     setGpsStatus(dict.detectingGps);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(4);
-        const lng = pos.coords.longitude.toFixed(4);
-        // Map coordinates subtly onto Demak area or keep user's chosen district
-        const normX = Math.max(
-          120,
-          Math.min(680, Math.round(350 + (pos.coords.longitude - 110.55) * 1800))
-        );
-        const normY = Math.max(
-          140,
-          Math.min(370, Math.round(250 - (pos.coords.latitude + 6.91) * 1800))
-        );
-        setPinCoords({ x: normX, y: normY });
-        setSelectedExistingLocId('new');
-        setGpsStatus(`${dict.gpsDetectedPrefix}: ${lat}, ${lng}`);
-        setDetectingGps(false);
-      },
-      () => {
-        setGpsStatus(dict.gpsUnavailable);
-        setDetectingGps(false);
-      },
-      { enableHighAccuracy: true, timeout: 7000 }
+    try {
+      const res = await detectDeviceAreaAndLocation();
+      setSelectedExistingLocId('new');
+      setProvince(res.province);
+      setRegency(res.regency);
+      const isPreset = INDONESIA_PROVINCES.some((p) =>
+        p.regencies.some((r) => r.name.toLowerCase() === res.regency.toLowerCase())
+      );
+      setCustomRegencyMode(!isPreset);
+      setDistrict(res.district);
+      setLatLng({ lat: res.lat, lng: res.lng });
+      setPinCoords(projectLatLngToMapXY(res.lat, res.lng));
+      setGpsStatus(
+        `${dict.gpsDetectedPrefix}: ${res.district}, ${res.regency} (${res.lat.toFixed(4)}, ${res.lng.toFixed(4)})`
+      );
+    } catch {
+      setGpsStatus(dict.gpsUnavailable);
+    } finally {
+      setDetectingGps(false);
+    }
+  };
+
+  const handleMapLatLngPick = (pickedLat: number, pickedLng: number) => {
+    setLatLng({ lat: pickedLat, lng: pickedLng });
+    const nearest = findNearestRegion(pickedLat, pickedLng);
+    setProvince(nearest.province);
+    setRegency(nearest.regency);
+    setCustomRegencyMode(false);
+    setDistrict(nearest.districtHint);
+    setGpsStatus(
+      `${nearest.regency}, ${nearest.province} (${pickedLat.toFixed(3)}, ${pickedLng.toFixed(3)})`
     );
   };
 
@@ -310,7 +394,10 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
       await onSubmitReport({
         existingLocation: existingLoc,
         newLocationName: existingLoc ? existingLoc.name : newLocationName,
+        regency: existingLoc ? existingLoc.regency : regency || province,
         district: existingLoc ? existingLoc.district : district,
+        lat: existingLoc ? existingLoc.lat : latLng.lat,
+        lng: existingLoc ? existingLoc.lng : latLng.lng,
         mapX: existingLoc ? existingLoc.mapX : pinCoords.x,
         mapY: existingLoc ? existingLoc.mapY : pinCoords.y,
         phase,
@@ -537,7 +624,7 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">
               {dict.poskoNameLabel}
@@ -552,7 +639,7 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
               </option>
               {locations.map((loc) => (
                 <option key={loc.id} value={loc.id}>
-                  {loc.name} ({loc.district})
+                  {loc.name} ({loc.district}, {loc.regency})
                 </option>
               ))}
             </select>
@@ -567,26 +654,78 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
                 <input
                   type="text"
                   required
+                  minLength={2}
                   value={newLocationName}
                   onChange={(e) => setNewLocationName(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
                 />
               </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {dict.provinceLabel}
+                </label>
+                <select
+                  value={province}
+                  onChange={(e) => handleProvinceSelect(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                >
+                  {INDONESIA_PROVINCES.map((p) => (
+                    <option key={p.province} value={p.province}>
+                      {p.province}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  {dict.regencyLabel}
+                </label>
+                <select
+                  value={customRegencyMode ? '__custom__' : regency}
+                  onChange={(e) => handleRegencySelect(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                >
+                  {currentProvinceObj.regencies.map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ {dict.customOptionLabel}</option>
+                </select>
+                {customRegencyMode && (
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    value={regency}
+                    onChange={(e) => setRegency(e.target.value)}
+                    placeholder="Contoh: Kabupaten Cianjur"
+                    className="mt-2 w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                  />
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
                   {dict.districtLabel}
                 </label>
-                <select
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  list="district-suggestions"
                   value={district}
                   onChange={(e) => setDistrict(e.target.value)}
-                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
-                >
-                  {DEMO_DISTRICTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
+                  placeholder="Contoh: Cugenang / Sayung"
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
+                />
+                <datalist id="district-suggestions">
+                  {(currentRegencyObj?.sampleDistricts || []).map((d) => (
+                    <option key={d} value={d} />
                   ))}
-                </select>
+                </datalist>
               </div>
             </>
           )}
@@ -598,6 +737,7 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
             <input
               type="text"
               required
+              minLength={2}
               value={reporterName}
               onChange={(e) => setReporterName(e.target.value)}
               className="w-full min-h-[44px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900"
@@ -610,9 +750,12 @@ export const ReportFormView: React.FC<ReportFormViewProps> = ({
             lang={lang}
             reports={reports}
             needs={[]}
+            locations={locations}
+            activeArea={regency || 'ALL'}
             interactivePinMode
             pinCoords={pinCoords}
             onPinChange={setPinCoords}
+            onLatLngPick={handleMapLatLngPick}
           />
         )}
       </section>

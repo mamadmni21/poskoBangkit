@@ -2,7 +2,13 @@ node_modules/
 build/
 dist/
 coverage/
+.vercel
+.firebase/
 .DS_Store
 *.log
+*.local
+*.tsbuildinfo
+firebase-debug.log*
+firestore-debug.log*
 .env*
 !.env.example
