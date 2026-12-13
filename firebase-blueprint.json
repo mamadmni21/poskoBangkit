@@ -1,0 +1,239 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public coordination profile and RBAC role assignment for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["community_reporter", "relief_actor", "government_coordinator", "admin"] },
+        "activeDemoRole": { "type": "string", "enum": ["community_reporter", "relief_actor", "government_coordinator", "admin"] },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "orgName": { "type": "string", "maxLength": 140 },
+        "locationId": { "type": "string", "maxLength": 128 },
+        "locationName": { "type": "string", "maxLength": 140 },
+        "preferredLang": { "type": "string", "enum": ["id", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "preferredLang", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII contact information accessible strictly to the user or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Location": {
+      "title": "Location",
+      "description": "Evacuation post (posko) or affected village coordinate record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["posko", "village"] },
+        "regency": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "mapX": { "type": "number" },
+        "mapY": { "type": "number" },
+        "isVerified": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "type", "regency", "district", "lat", "lng", "mapX", "mapY", "isVerified", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Government agency, NGO, corporate CSR, or community volunteer group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "type": { "type": "string", "enum": ["government", "ngo", "company", "community"] },
+        "contact": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "areaOfOperation": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "isVerified": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "type", "contact", "areaOfOperation", "isVerified", "isActive", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Posko emergency or recovery situation report with disaggregated headcounts and damage summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "regency": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mapX": { "type": "number" },
+        "mapY": { "type": "number" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["submitted", "verified", "partially_fulfilled", "fulfilled", "closed"] },
+        "phase": { "type": "string", "enum": ["emergency", "recovery"] },
+        "disasterType": { "type": "string", "enum": ["flood", "tidal_flood", "storm", "landslide", "fire", "other"] },
+        "hasPhoto": { "type": "boolean" },
+        "photoCaption": { "type": "string", "maxLength": 240 },
+        "totalEvacuees": { "type": "integer" },
+        "headcount": { "type": "object" },
+        "recoveryDamage": { "type": "object" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verifiedByName": { "type": "string", "maxLength": 120 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "locationId", "locationName", "regency", "district", "mapX", "mapY", "reporterUid", "reporterName", "status", "phase", "totalEvacuees", "headcount", "recoveryDamage", "notes", "createdAt", "updatedAt"]
+    },
+    "ReportMedia": {
+      "title": "ReportMedia",
+      "description": "Compressed photo impact proof attached to a disaster report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "photoDataUrl": { "type": "string", "minLength": 20, "maxLength": 200000 },
+        "caption": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reportId", "uploaderUid", "photoDataUrl", "caption", "createdAt", "updatedAt"]
+    },
+    "Need": {
+      "title": "Need",
+      "description": "Quantified relief or recovery item need linked to a report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "isVerifiedReport": { "type": "boolean" },
+        "isClosed": { "type": "boolean" },
+        "phase": { "type": "string", "enum": ["emergency", "recovery"] },
+        "category": { "type": "string", "enum": ["food", "water", "baby", "hygiene", "medicine", "shelter", "recovery_material", "recovery_repair", "livelihood", "other"] },
+        "itemKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "itemNameId": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "itemNameEn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "unitId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unitEn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "quantityRequested": { "type": "integer" },
+        "quantityCommitted": { "type": "integer" },
+        "quantityDelivered": { "type": "integer" },
+        "urgency": { "type": "string", "enum": ["critical", "high", "medium"] },
+        "vulnerableGroup": { "type": "string", "enum": ["general", "infant", "pregnant_nursing", "elderly", "disabled"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reportId", "locationId", "locationName", "district", "isVerifiedReport", "isClosed", "phase", "category", "itemKey", "itemNameId", "itemNameEn", "unitId", "unitEn", "quantityRequested", "quantityCommitted", "quantityDelivered", "urgency", "vulnerableGroup", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "Commitment": {
+      "title": "Commitment",
+      "description": "Aid pledge and delivery tracking record by a relief organization for a specific need.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "needId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "locationName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "itemNameId": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "itemNameEn": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "unitId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "unitEn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "orgId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orgName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "orgType": { "type": "string", "enum": ["government", "ngo", "company", "community"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "quantityCommitted": { "type": "integer" },
+        "expectedDate": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["committed", "dispatched", "delivered", "confirmed"] },
+        "deliveryPhotoNote": { "type": "string", "maxLength": 300 },
+        "confirmedByUid": { "type": "string", "maxLength": 128 },
+        "confirmedAt": { "type": "string", "format": "date-time" },
+        "visibility": { "type": "string", "enum": ["shared"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "needId", "reportId", "locationId", "locationName", "itemNameId", "itemNameEn", "unitId", "unitEn", "orgId", "orgName", "orgType", "actorUid", "actorName", "quantityCommitted", "expectedDate", "status", "deliveryPhotoNote", "visibility", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit trail recording status changes, verifications, and deliveries.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": { "type": "string", "enum": ["report", "need", "commitment", "location", "organization", "user"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "summaryId": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "summaryEn": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "visibility": { "type": "string", "enum": ["shared"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "entityType", "entityId", "action", "actorUid", "actorName", "actorRole", "summaryId", "summaryEn", "visibility", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user profiles and role assignments"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Private PII contact data isolated per user"
+    },
+    "/locations/{locationId}": {
+      "schema": { "$ref": "#/entities/Location" },
+      "description": "Evacuation post and village locations"
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Participating relief organizations and agencies"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Posko emergency and recovery reports"
+    },
+    "/reports/{reportId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ReportMedia" },
+      "description": "Compressed photo proof attached to a disaster report"
+    },
+    "/needs/{needId}": {
+      "schema": { "$ref": "#/entities/Need" },
+      "description": "Calculated and reported item needs per posko report"
+    },
+    "/commitments/{commitmentId}": {
+      "schema": { "$ref": "#/entities/Commitment" },
+      "description": "Relief commitments and delivery status records"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail of platform actions"
+    }
+  }
+}

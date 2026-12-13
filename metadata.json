@@ -1,0 +1,6 @@
+{
+  "name": "Posko Bangkit",
+  "description": "Platform koordinasi kebutuhan hingga pengiriman bantuan bencana yang menghubungkan posko warga, relawan/LSM, dan pemerintah daerah dari tanggap darurat hingga pemulihan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

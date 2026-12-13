@@ -1,0 +1,570 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'mamad.ismanto@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isGovOrAdmin() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'government_coordinator'
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'preferredLang', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'activeDemoRole', 'orgId', 'orgName', 'locationId', 'locationName', 'preferredLang', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['community_reporter', 'relief_actor', 'government_coordinator', 'admin']
+        && (!('activeDemoRole' in data) || data.activeDemoRole in ['community_reporter', 'relief_actor', 'government_coordinator', 'admin'])
+        && (!('orgId' in data) || (data.orgId is string && data.orgId.size() <= 128))
+        && (!('orgName' in data) || (data.orgName is string && data.orgName.size() <= 140))
+        && (!('locationId' in data) || (data.locationId is string && data.locationId.size() <= 128))
+        && (!('locationName' in data) || (data.locationName is string && data.locationName.size() <= 140))
+        && data.preferredLang in ['id', 'en']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateContact(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocation(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'regency', 'district', 'lat', 'lng', 'mapX', 'mapY', 'isVerified', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'type', 'regency', 'district', 'lat', 'lng', 'mapX', 'mapY', 'isVerified', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.type in ['posko', 'village']
+        && data.regency is string && data.regency.size() >= 2 && data.regency.size() <= 120
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 120
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.mapX is number && data.mapX >= 0 && data.mapX <= 1000
+        && data.mapY is number && data.mapY >= 0 && data.mapY <= 1000
+        && data.isVerified is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['id', 'name', 'type', 'contact', 'areaOfOperation', 'isVerified', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'type', 'contact', 'areaOfOperation', 'isVerified', 'isActive', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && data.type in ['government', 'ngo', 'company', 'community']
+        && data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 140
+        && data.areaOfOperation is string && data.areaOfOperation.size() >= 2 && data.areaOfOperation.size() <= 160
+        && data.isVerified is bool
+        && data.isActive is bool
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHeadcountMap(h) {
+      return h is map
+        && h.keys().hasAll(['children', 'infants', 'women', 'pregnant', 'nursing', 'elderly', 'disabled'])
+        && h.keys().hasOnly(['children', 'infants', 'women', 'pregnant', 'nursing', 'elderly', 'disabled'])
+        && h.children is int && h.children >= 0 && h.children <= 100000
+        && h.infants is int && h.infants >= 0 && h.infants <= 100000
+        && h.women is int && h.women >= 0 && h.women <= 100000
+        && h.pregnant is int && h.pregnant >= 0 && h.pregnant <= 100000
+        && h.nursing is int && h.nursing >= 0 && h.nursing <= 100000
+        && h.elderly is int && h.elderly >= 0 && h.elderly <= 100000
+        && h.disabled is int && h.disabled >= 0 && h.disabled <= 100000;
+    }
+
+    function isValidRecoveryDamageMap(d) {
+      return d is map
+        && d.keys().hasAll(['housesDamaged', 'schoolsDamaged', 'clinicsDamaged', 'bridgesDamaged', 'marketsDamaged', 'livelihoodsLost', 'notes'])
+        && d.keys().hasOnly(['housesDamaged', 'schoolsDamaged', 'clinicsDamaged', 'bridgesDamaged', 'marketsDamaged', 'livelihoodsLost', 'notes'])
+        && d.housesDamaged is int && d.housesDamaged >= 0 && d.housesDamaged <= 100000
+        && d.schoolsDamaged is int && d.schoolsDamaged >= 0 && d.schoolsDamaged <= 1000
+        && d.clinicsDamaged is int && d.clinicsDamaged >= 0 && d.clinicsDamaged <= 1000
+        && d.bridgesDamaged is int && d.bridgesDamaged >= 0 && d.bridgesDamaged <= 1000
+        && d.marketsDamaged is int && d.marketsDamaged >= 0 && d.marketsDamaged <= 1000
+        && d.livelihoodsLost is int && d.livelihoodsLost >= 0 && d.livelihoodsLost <= 100000
+        && d.notes is string && d.notes.size() <= 500;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'locationId', 'locationName', 'regency', 'district', 'mapX', 'mapY', 'reporterUid', 'reporterName', 'status', 'phase', 'totalEvacuees', 'headcount', 'recoveryDamage', 'notes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'locationId', 'locationName', 'regency', 'district', 'mapX', 'mapY', 'reporterUid', 'reporterName', 'status', 'phase', 'disasterType', 'hasPhoto', 'photoCaption', 'totalEvacuees', 'headcount', 'recoveryDamage', 'verifiedByUid', 'verifiedByName', 'verifiedAt', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.locationId)
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 140
+        && data.regency is string && data.regency.size() >= 2 && data.regency.size() <= 120
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 120
+        && data.mapX is number && data.mapX >= 0 && data.mapX <= 1000
+        && data.mapY is number && data.mapY >= 0 && data.mapY <= 1000
+        && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 120
+        && data.status in ['submitted', 'verified', 'partially_fulfilled', 'fulfilled', 'closed']
+        && data.phase in ['emergency', 'recovery']
+        && (!('disasterType' in data) || data.disasterType in ['flood', 'tidal_flood', 'storm', 'landslide', 'fire', 'other'])
+        && (!('hasPhoto' in data) || data.hasPhoto is bool)
+        && (!('photoCaption' in data) || (data.photoCaption is string && data.photoCaption.size() <= 240))
+        && data.totalEvacuees is int && data.totalEvacuees >= 0 && data.totalEvacuees <= 500000
+        && isValidHeadcountMap(data.headcount)
+        && isValidRecoveryDamageMap(data.recoveryDamage)
+        && (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128))
+        && (!('verifiedByName' in data) || (data.verifiedByName is string && data.verifiedByName.size() <= 120))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && data.notes is string && data.notes.size() <= 800
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReportMedia(data) {
+      return data.keys().hasAll(['id', 'reportId', 'uploaderUid', 'photoDataUrl', 'caption', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'reportId', 'uploaderUid', 'photoDataUrl', 'caption', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.reportId)
+        && isValidId(data.uploaderUid)
+        && data.photoDataUrl is string && data.photoDataUrl.size() >= 20 && data.photoDataUrl.size() <= 200000 && data.photoDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.caption is string && data.caption.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNeed(data) {
+      return data.keys().hasAll(['id', 'reportId', 'locationId', 'locationName', 'district', 'isVerifiedReport', 'isClosed', 'phase', 'category', 'itemKey', 'itemNameId', 'itemNameEn', 'unitId', 'unitEn', 'quantityRequested', 'quantityCommitted', 'quantityDelivered', 'urgency', 'vulnerableGroup', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'reportId', 'locationId', 'locationName', 'district', 'isVerifiedReport', 'isClosed', 'phase', 'category', 'itemKey', 'itemNameId', 'itemNameEn', 'unitId', 'unitEn', 'quantityRequested', 'quantityCommitted', 'quantityDelivered', 'urgency', 'vulnerableGroup', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.reportId)
+        && isValidId(data.locationId)
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 140
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 120
+        && data.isVerifiedReport is bool
+        && data.isClosed is bool
+        && data.phase in ['emergency', 'recovery']
+        && data.category in ['food', 'water', 'baby', 'hygiene', 'medicine', 'shelter', 'recovery_material', 'recovery_repair', 'livelihood', 'other']
+        && data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 80
+        && data.itemNameId is string && data.itemNameId.size() >= 1 && data.itemNameId.size() <= 140
+        && data.itemNameEn is string && data.itemNameEn.size() >= 1 && data.itemNameEn.size() <= 140
+        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 40
+        && data.unitEn is string && data.unitEn.size() >= 1 && data.unitEn.size() <= 40
+        && data.quantityRequested is int && data.quantityRequested >= 1 && data.quantityRequested <= 1000000
+        && data.quantityCommitted is int && data.quantityCommitted >= 0 && data.quantityCommitted <= 1000000
+        && data.quantityDelivered is int && data.quantityDelivered >= 0 && data.quantityDelivered <= 1000000
+        && data.urgency in ['critical', 'high', 'medium']
+        && data.vulnerableGroup in ['general', 'infant', 'pregnant_nursing', 'elderly', 'disabled']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommitment(data) {
+      return data.keys().hasAll(['id', 'needId', 'reportId', 'locationId', 'locationName', 'itemNameId', 'itemNameEn', 'unitId', 'unitEn', 'orgId', 'orgName', 'orgType', 'actorUid', 'actorName', 'quantityCommitted', 'expectedDate', 'status', 'deliveryPhotoNote', 'visibility', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'needId', 'reportId', 'locationId', 'locationName', 'itemNameId', 'itemNameEn', 'unitId', 'unitEn', 'orgId', 'orgName', 'orgType', 'actorUid', 'actorName', 'quantityCommitted', 'expectedDate', 'status', 'deliveryPhotoNote', 'confirmedByUid', 'confirmedAt', 'visibility', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.needId)
+        && isValidId(data.reportId)
+        && isValidId(data.locationId)
+        && data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 140
+        && data.itemNameId is string && data.itemNameId.size() >= 1 && data.itemNameId.size() <= 140
+        && data.itemNameEn is string && data.itemNameEn.size() >= 1 && data.itemNameEn.size() <= 140
+        && data.unitId is string && data.unitId.size() >= 1 && data.unitId.size() <= 40
+        && data.unitEn is string && data.unitEn.size() >= 1 && data.unitEn.size() <= 40
+        && isValidId(data.orgId)
+        && data.orgName is string && data.orgName.size() >= 2 && data.orgName.size() <= 160
+        && data.orgType in ['government', 'ngo', 'company', 'community']
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 2 && data.actorName.size() <= 120
+        && data.quantityCommitted is int && data.quantityCommitted >= 1 && data.quantityCommitted <= 1000000
+        && data.expectedDate is string && data.expectedDate.size() >= 4 && data.expectedDate.size() <= 40
+        && data.status in ['committed', 'dispatched', 'delivered', 'confirmed']
+        && data.deliveryPhotoNote is string && data.deliveryPhotoNote.size() <= 300
+        && (!('confirmedByUid' in data) || (data.confirmedByUid is string && data.confirmedByUid.size() <= 128))
+        && (!('confirmedAt' in data) || data.confirmedAt is timestamp)
+        && data.visibility == 'shared'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'entityType', 'entityId', 'action', 'actorUid', 'actorName', 'actorRole', 'summaryId', 'summaryEn', 'visibility', 'createdAt'])
+        && data.keys().hasOnly(['id', 'entityType', 'entityId', 'action', 'actorUid', 'actorName', 'actorRole', 'summaryId', 'summaryEn', 'visibility', 'createdAt'])
+        && isValidId(data.id)
+        && data.entityType in ['report', 'need', 'commitment', 'location', 'organization', 'user']
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 60
+        && data.summaryId is string && data.summaryId.size() >= 2 && data.summaryId.size() <= 300
+        && data.summaryEn is string && data.summaryEn.size() >= 2 && data.summaryEn.size() <= 300
+        && data.visibility == 'shared'
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admins Registry
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin() && existing().uid == adminId;
+      allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // Users Profile (Public coordination profile) & Private PII subcollection
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'community_reporter') ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeDemoRole', 'orgId', 'orgName', 'locationId', 'locationName', 'preferredLang', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateContact(incoming())
+          && incoming().uid == userId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin());
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && isValidUserPrivateContact(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // Locations (Posko / Villages)
+    match /locations/{locationId} {
+      allow get: if isSignedIn() && isValidId(locationId) && (existing().isVerified == true || existing().createdByUid == request.auth.uid || isGovOrAdmin());
+      allow list: if isSignedIn() && (existing().isVerified == true || existing().createdByUid == request.auth.uid || isGovOrAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(locationId)
+        && isValidLocation(incoming())
+        && incoming().id == locationId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().isVerified == false || isGovOrAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(locationId)
+        && isValidLocation(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isGovOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'name', 'district', 'lat', 'lng', 'mapX', 'mapY', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(locationId);
+    }
+
+    // Organizations
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && isValidId(orgId) && (existing().isActive == true || existing().createdByUid == request.auth.uid || isGovOrAdmin());
+      allow list: if isSignedIn() && (existing().isActive == true || existing().createdByUid == request.auth.uid || isGovOrAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(orgId)
+        && isValidOrganization(incoming())
+        && incoming().id == orgId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().isVerified == false || isGovOrAdmin());
+      allow update: if isVerifiedUser()
+        && isValidId(orgId)
+        && isValidOrganization(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isGovOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['isVerified', 'isActive', 'contact', 'areaOfOperation', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(orgId);
+    }
+
+    // Reports
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        existing().status in ['verified', 'partially_fulfilled', 'fulfilled', 'closed'] ||
+        existing().reporterUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().status in ['verified', 'partially_fulfilled', 'fulfilled', 'closed'] ||
+        existing().reporterUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == reportId
+        && incoming().reporterUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().status == 'submitted' || isGovOrAdmin())
+        && exists(/databases/$(database)/documents/locations/$(incoming().locationId));
+      allow update: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().id == existing().id
+        && incoming().locationId == existing().locationId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'closed' || isAdmin())
+        && (
+          isAdmin() ||
+          // Action 1: Government verifies submitted report
+          (
+            isGovOrAdmin() &&
+            existing().status == 'submitted' &&
+            incoming().status == 'verified' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedByUid', 'verifiedByName', 'verifiedAt', 'updatedAt'])
+          ) ||
+          // Action 2: Fulfillment progress sync on verified report
+          (
+            existing().status in ['verified', 'partially_fulfilled', 'fulfilled'] &&
+            incoming().status in ['verified', 'partially_fulfilled', 'fulfilled'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 3: Reporter or Gov switches to recovery phase or updates damage notes
+          (
+            (existing().reporterUid == request.auth.uid || isGovOrAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['phase', 'recoveryDamage', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+
+      match /media/{mediaId} {
+        allow get: if isSignedIn() && isValidId(reportId) && isValidId(mediaId) && (
+          get(/databases/$(database)/documents/reports/$(reportId)).data.status in ['verified', 'partially_fulfilled', 'fulfilled', 'closed'] ||
+          get(/databases/$(database)/documents/reports/$(reportId)).data.reporterUid == request.auth.uid ||
+          isGovOrAdmin()
+        );
+        allow list: if isSignedIn() && isValidId(reportId) && (
+          get(/databases/$(database)/documents/reports/$(reportId)).data.status in ['verified', 'partially_fulfilled', 'fulfilled', 'closed'] ||
+          get(/databases/$(database)/documents/reports/$(reportId)).data.reporterUid == request.auth.uid ||
+          isGovOrAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(reportId)
+          && isValidId(mediaId)
+          && isValidReportMedia(incoming())
+          && incoming().reportId == reportId
+          && incoming().uploaderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/reports/$(reportId))
+          && (getAfter(/databases/$(database)/documents/reports/$(reportId)).data.reporterUid == request.auth.uid || isGovOrAdmin());
+        allow update, delete: if isAdmin() && isValidId(reportId) && isValidId(mediaId);
+      }
+    }
+
+    // Needs
+    match /needs/{needId} {
+      allow get: if isSignedIn() && isValidId(needId) && (
+        existing().isVerifiedReport == true ||
+        existing().createdByUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().isVerifiedReport == true ||
+        existing().createdByUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(needId)
+        && isValidNeed(incoming())
+        && incoming().id == needId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().isVerifiedReport == false || isGovOrAdmin())
+        && existsAfter(/databases/$(database)/documents/reports/$(incoming().reportId));
+      allow update: if isVerifiedUser()
+        && isValidId(needId)
+        && isValidNeed(incoming())
+        && incoming().id == existing().id
+        && incoming().reportId == existing().reportId
+        && incoming().locationId == existing().locationId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().isClosed == false || isAdmin())
+        && (
+          isAdmin() ||
+          // Action 1: Gov marks need visible on report verification
+          (
+            isGovOrAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isVerifiedReport', 'updatedAt'])
+          ) ||
+          // Action 2: Relief actor increments committed quantity on verified need
+          (
+            existing().isVerifiedReport == true &&
+            incoming().quantityCommitted >= existing().quantityCommitted &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantityCommitted', 'updatedAt'])
+          ) ||
+          // Action 3: Delivery or receipt confirmation updates quantityDelivered
+          (
+            existing().isVerifiedReport == true &&
+            incoming().quantityDelivered >= existing().quantityDelivered &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantityDelivered', 'updatedAt'])
+          ) ||
+          // Action 4: Reporter or Gov updates requested quantity or urgency
+          (
+            (existing().createdByUid == request.auth.uid || isGovOrAdmin()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['quantityRequested', 'urgency', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(needId);
+    }
+
+    // Commitments
+    match /commitments/{commitmentId} {
+      allow get: if isSignedIn() && isValidId(commitmentId) && (
+        existing().visibility == 'shared' ||
+        existing().actorUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().visibility == 'shared' ||
+        existing().actorUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(commitmentId)
+        && isValidCommitment(incoming())
+        && incoming().id == commitmentId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().status == 'committed' || isAdmin())
+        && exists(/databases/$(database)/documents/needs/$(incoming().needId))
+        && get(/databases/$(database)/documents/needs/$(incoming().needId)).data.isVerifiedReport == true
+        && exists(/databases/$(database)/documents/reports/$(incoming().reportId))
+        && exists(/databases/$(database)/documents/organizations/$(incoming().orgId));
+      allow update: if isVerifiedUser()
+        && isValidId(commitmentId)
+        && isValidCommitment(incoming())
+        && incoming().id == existing().id
+        && incoming().needId == existing().needId
+        && incoming().reportId == existing().reportId
+        && incoming().orgId == existing().orgId
+        && incoming().actorUid == existing().actorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().status != 'confirmed' || isAdmin())
+        && (
+          isAdmin() ||
+          // Action 1: Relief actor dispatches or marks delivered
+          (
+            existing().actorUid == request.auth.uid &&
+            existing().status in ['committed', 'dispatched'] &&
+            incoming().status in ['dispatched', 'delivered'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryPhotoNote', 'updatedAt'])
+          ) ||
+          // Action 2: Community reporter (or Gov) confirms receipt
+          (
+            (get(/databases/$(database)/documents/reports/$(existing().reportId)).data.reporterUid == request.auth.uid || isGovOrAdmin()) &&
+            existing().status in ['dispatched', 'delivered'] &&
+            incoming().status == 'confirmed' &&
+            incoming().confirmedByUid == request.auth.uid &&
+            incoming().confirmedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deliveryPhotoNote', 'confirmedByUid', 'confirmedAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(commitmentId);
+    }
+
+    // Audit Logs (append-only)
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        existing().visibility == 'shared' ||
+        existing().actorUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().visibility == 'shared' ||
+        existing().actorUid == request.auth.uid ||
+        isGovOrAdmin()
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}
